@@ -1,205 +1,200 @@
-# QuizPulse
+# QuizPulse — Real-Time Multiplayer Quiz Platform
 
-A real-time multiplayer quiz platform where hosts create quizzes, invite players using room codes and conduct live quiz sessions.
+QuizPulse is a real-time multiplayer quiz platform where hosts can create quizzes, launch live game rooms, and compete with players through synchronized question sessions and live leaderboards.
+
+Built using React, Node.js, Socket.IO, MongoDB, and Redis, the platform focuses on real-time communication, server-authoritative gameplay, session management, and reliable result persistence.
 
 ## Features
 
-Planned core features:
+### Host Features
+- Host registration, login, and authentication.
+- Create, edit, delete, and manage quizzes.
+- Create multiplayer rooms with unique six-character room codes.
+- Monitor players joining and leaving in real time.
+- Start and control live quiz sessions.
+- View answer progress, correct answers, and live leaderboards.
+- Access saved game results and result history.
 
-- Host registration and authentication.
-- Quiz creation and management.
-- Multiplayer rooms with unique room codes.
-- Live player lobby.
-- Real-time quiz gameplay.
-- Server-controlled question timers.
-- Backend-authoritative scoring.
-- Live leaderboard.
-- Persistent game results.
-- Player reconnection support.
+### Player Features
+- Join games using a room code and nickname.
+- No permanent player account required.
+- Real-time lobby updates.
+- Answer questions with server-controlled timers.
+- Receive answer feedback and view leaderboards.
+- Reconnect after page refresh or temporary disconnection.
+- View personal final results and game standings.
 
-**Project status:** Under development.
+### Gameplay and Reliability
+- Up to 100 players per room.
+- Server-authoritative question timers and scoring.
+- One answer per player per question.
+- 100 points for correct answers; no speed bonus.
+- Competition-based leaderboard ranking.
+- Redis-backed temporary game state.
+- Persistent game results in MongoDB.
+- Idempotent result persistence and background recovery.
+- Graceful handling of disconnected players and incomplete games.
 
 ## Technology Stack
 
-### Frontend
-- React
-- Vite
-- Tailwind CSS
-- React Router
-- Axios
-- Socket.IO Client
+| Layer | Technologies |
+|---|---|
+| Frontend | React, Vite, Tailwind CSS |
+| Routing | React Router |
+| HTTP communication | Axios |
+| Real-time communication | Socket.IO Client |
+| Backend | Node.js, Express |
+| Real-time server | Socket.IO |
+| Database | MongoDB, Mongoose |
+| Temporary game state | Redis, ioredis |
+| Authentication | JWT, HTTP-only cookies, bcrypt |
+| Deployment and containers | Docker, Docker Compose |
 
-### Backend
-- Node.js
-- Express
-- Socket.IO
-- MongoDB
-- Mongoose
-- Redis
-- ioredis
-- JWT
-- bcrypt
+## Architecture
+
+QuizPulse follows a modular monolithic architecture.
+
+```text
+                 React Frontend
+                       |
+             REST API + Socket.IO
+                       |
+                Node.js Server
+                 /          \
+                /            \
+          Express API     Socket.IO
+                |             |
+             MongoDB         Redis
+                |             |
+        Persistent Data   Active Game State
+        - Users           - Rooms
+        - Quizzes         - Players
+        - Game Results    - Sessions
+                          - Timers
+                          - Scores
+```
+
+### Important Engineering Decisions
+
+- **Server-authoritative gameplay:** The backend controls timers, answer validation, scoring, and game progression.
+- **Redis for temporary state:** Active multiplayer sessions are maintained separately from permanent database records.
+- **Stable player identity:** Player sessions survive socket disconnections and browser refreshes without depending on `socket.id`.
+- **Atomic game operations:** Redis Lua scripts protect critical operations against concurrent requests and duplicate submissions.
+- **Result reliability:** Completed games are persisted idempotently using a unique `gameId`, with background recovery for temporary database failures.
+- **Access control:** Hosts can access only their own quizzes and saved results. Players can restore their own game sessions using validated session credentials.
 
 ## Project Structure
 
 ```text
 QuizPulse/
 ├── client/
+│   └── React frontend
 ├── server/
+│   └── Express and Socket.IO backend
 ├── docs/
-│   ├── PROJECT_SPECIFICATION.md
-│   ├── TECH_STACK_AND_ARCHITECTURE.md
-│   ├── DATABASE_AND_REDIS_DESIGN.md
-│   ├── API_AND_SOCKET_CONTRACTS.md
-│   └── DEVELOPMENT_AND_QUALITY_GUIDELINES.md
+│   ├── 01_PROJECT_SPECIFICATION.md
+│   ├── 02_TECH_STACK_AND_ARCHITECTURE.md
+│   ├── 03_DATABASE_AND_REDIS_DESIGN.md
+│   ├── 04_API_AND_SOCKET_CONTRACTS.md
+│   └── 05_DEVELOPMENT_AND_QUALITY_GUIDELINES.md
 ├── AGENTS.md
 ├── PROJECT_PROGRESS.md
-├── README.md
-├── memory.md
-└── ui-registry.md
+├── docker-compose.yml
+└── README.md
 ```
 
-## Prerequisites
+## Getting Started
 
-Install:
+### Prerequisites
 
-- Node.js and npm.
-- Git.
-- MongoDB Atlas account or local MongoDB.
-- Redis server or managed Redis.
-- Docker Desktop (recommended for local development).
+- Node.js and npm
+- Docker Desktop
+- Git
 
-## Installation
-
-Clone the repository:
+### 1. Clone the Repository
 
 ```bash
-git clone <YOUR_REPOSITORY_URL>
-cd QuizPulse
+git clone https://github.com/adityagarudkar96/QuizPlus.git
+cd QuizPlus
 ```
+
+### 2. Configure Environment Variables
+
+Create the backend environment file using the provided example:
+
+```bash
+cd server
+```
+
+Copy `.env.example` to `.env` and configure the required values.
+
+Create the frontend environment file similarly using `client/.env.example`, if provided.
+
+Never commit actual credentials or environment files.
+
+### 3. Start Using Docker Compose
+
+From the project root:
+
+```bash
+docker compose up --build
+```
+
+This starts the configured application services and infrastructure.
+
+### 4. Run Without Docker
 
 Install backend dependencies:
 
 ```bash
 cd server
 npm install
-```
-
-Install frontend dependencies:
-
-```bash
-cd ../client
-npm install
-```
-
-## Environment Variables
-
-### Backend
-
-Create `server/.env`:
-
-```env
-PORT=5000
-MONGO_URI=
-JWT_SECRET=
-JWT_EXPIRES_IN=7d
-REDIS_URL=
-CLIENT_URL=http://localhost:5173
-ROOM_TTL_SECONDS=3600
-PLAYER_SESSION_TTL_SECONDS=86400
-```
-
-Use appropriate strong secrets and connection strings. Never commit this file.
-
-### Frontend
-
-Create `client/.env`:
-
-```env
-VITE_API_URL=http://localhost:5000/api
-VITE_SOCKET_URL=http://localhost:5000
-```
-
-Only expose public frontend configuration in Vite environment variables. Never put private secrets in `VITE_` variables.
-
-## Running Locally
-
-Start the backend:
-
-```bash
-cd server
 npm run dev
 ```
 
-Start the frontend in another terminal:
+In another terminal, install and start the frontend:
 
 ```bash
 cd client
+npm install
 npm run dev
 ```
 
-Check the respective `package.json` files for the actual available scripts as development progresses.
-
-## Architecture
-
-QuizPulse uses a modular monolithic architecture.
-
-- React handles the user interface.
-- Express handles REST APIs.
-- Socket.IO handles real-time communication.
-- MongoDB stores persistent application data.
-- Redis stores temporary active-game state.
-
-The initial deployment uses one backend instance. Multi-instance scaling can be considered later.
-
-## Development Workflow
-
-Before implementation, read:
-
-- `AGENTS.md`
-- `PROJECT_PROGRESS.md`
-- All five documents inside `docs/`
-
-JSM Agent Skills workflow:
-
-```text
-/remember restore
-/architect
-Build
-/review
-/imprint (after UI components)
-/remember save
-```
-
-Use `/recover` when problems require diagnosis.
-
-Update `PROJECT_PROGRESS.md` after meaningful implementation tasks.
+Configure MongoDB, Redis, and frontend/backend URLs according to the environment examples.
 
 ## Testing
 
-Testing will include:
+The project includes automated tests and verification for critical application behavior, including:
 
-- Authentication and API testing.
-- Quiz CRUD testing.
-- Socket.IO integration testing.
-- Multiplayer room testing.
-- Reconnection testing.
-- Scoring and leaderboard testing.
-- Load testing with up to 100 players per room.
+- Authentication and authorization.
+- Quiz creation and ownership.
+- Room creation and player joining.
+- Socket.IO communication and reconnection.
+- Concurrent answer submissions.
+- Server-side scoring and leaderboard calculations.
+- Result persistence and recovery.
+- Redis session expiry and cleanup.
+- API and session security.
 
-## Deployment Plan
+Run the test commands from the respective project directories. Refer to the package scripts for the available commands.
 
-Proposed deployment:
+## Future Improvements
 
-| Component | Platform |
-|---|---|
-| Frontend | Vercel |
-| Backend | Railway |
-| Database | MongoDB Atlas |
-| Redis | Managed Redis provider |
+- Multi-instance backend scaling.
+- Socket.IO Redis adapter for distributed real-time communication.
+- Advanced quiz analytics.
+- Additional question formats.
+- More extensive performance and load testing.
 
-Actual deployment configuration will be documented when implemented.
+## Author
 
-## License
+**Aditya Garudkar**
 
-This project is currently under development. License details can be added when decided.
+Computer Engineering Student | Full-Stack Developer
+
+- GitHub: [@adityagarudkar96](https://github.com/adityagarudkar96)
+
+---
+
+**Repository:** [QuizPulse — GitHub](https://github.com/adityagarudkar96/QuizPlus)
+
