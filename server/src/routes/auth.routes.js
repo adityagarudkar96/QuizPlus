@@ -1,0 +1,13 @@
+import { Router } from "express";
+import { login, logout, me, register } from "../controllers/auth.controller.js";
+import { requireAuth } from "../middleware/auth.middleware.js";
+import { authRateLimiter } from "../middleware/rateLimit.middleware.js";
+
+const router = Router();
+
+router.post("/register", authRateLimiter, register);
+router.post("/login", authRateLimiter, login);
+router.get("/me", requireAuth, me);
+router.post("/logout", requireAuth, logout);
+
+export default router;
