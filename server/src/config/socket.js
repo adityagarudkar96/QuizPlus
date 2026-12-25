@@ -1,13 +1,32 @@
 import { Server } from "socket.io";
 import { env } from "./env.js";
+import {
+  disposeAllGameTimers,
+  recoverActiveRoomTimers,
+} from "../services/game.service.js";
+import {
+  recoverUnpersistedResults,
+  startPersistenceRecoveryLoop,
+  stopPersistenceRecoveryLoop,
+} from "../services/result.service.js";
+import { registerGameHandlers } from "../sockets/handlers/game.handler.js";
+import {
+  createRoomRateLimiters,
+  registerRoomHandlers,
+} from "../sockets/handlers/room.handler.js";
+import { socketAuthMiddleware } from "../sockets/middleware/socketAuth.middleware.js";
+import { isRedisReady, setOnRedisReady } from "./redis.js";
 
 let ioInstance = null;
+let rateLimiters = null;
 
 /**
  * Attaches Socket.IO to the shared Express HTTP server.
- * Room and gameplay event handlers are added in Phases 3–4.
+ * Registers host auth middleware, room/lobby handlers, and Phase 4 gameplay handlers.
  */
 export function initSocket(httpServer) {
+  rateLimiters = createRoomRateLimiters();
+
   ioInstance = new Server(httpServer, {
     cors: {
       origin: env.clientUrl,
@@ -16,17 +35,40 @@ export function initSocket(httpServer) {
     },
   });
 
-  ioInstance.on("connection", (socket) => {
-    console.log(`[Socket.IO] client connected: ${socket.id}`);
+  ioInstance.use(socketAuthMiddleware);
 
-    socket.on("disconnect", (reason) => {
-      console.log(`[Socket.IO] client disconnected: ${socket.id} (${reason})`);
-    });
+  ioInstance.on("connection", (socket) => {
+    registerRoomHandlers(ioInstance, socket, rateLimiters);
+    registerGameHandlers(ioInstance, socket, rateLimiters);
   });
+
+  // Recover active question timers and unpersisted completed results on startup / Redis reconnect
+  const runRecovery = async () => {
+    await recoverActiveRoomTimers(ioInstance);
+    await recoverUnpersistedResults(ioInstance);
+  };
+
+  setOnRedisReady(runRecovery);
+  startPersistenceRecoveryLoop(ioInstance);
+  if (isRedisReady()) {
+    runRecovery().catch((err) => {
+      console.error("[Startup] Failed to recover active game/result state:", err?.message || err);
+    });
+  }
 
   return ioInstance;
 }
 
 export function getIO() {
   return ioInstance;
+}
+
+export function disposeSocketResources() {
+  setOnRedisReady(null);
+  stopPersistenceRecoveryLoop();
+  disposeAllGameTimers();
+  if (rateLimiters) {
+    rateLimiters.dispose();
+    rateLimiters = null;
+  }
 }

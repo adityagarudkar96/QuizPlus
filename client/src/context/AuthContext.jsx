@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../services/api";
+import { refreshSocketAuthConnection } from "../services/room.service";
 import { AuthContext } from "./useAuth";
 
 export function AuthProvider({ children }) {
@@ -36,6 +37,7 @@ export function AuthProvider({ children }) {
   const register = useCallback(async ({ name, email, password }) => {
     const response = await api.post("/auth/register", { name, email, password });
     const nextUser = response.data?.data?.user || null;
+    refreshSocketAuthConnection();
     setUser(nextUser);
     return nextUser;
   }, []);
@@ -43,6 +45,7 @@ export function AuthProvider({ children }) {
   const login = useCallback(async ({ email, password }) => {
     const response = await api.post("/auth/login", { email, password });
     const nextUser = response.data?.data?.user || null;
+    refreshSocketAuthConnection();
     setUser(nextUser);
     return nextUser;
   }, []);
@@ -51,6 +54,7 @@ export function AuthProvider({ children }) {
     try {
       await api.post("/auth/logout");
     } finally {
+      refreshSocketAuthConnection();
       setUser(null);
     }
   }, []);

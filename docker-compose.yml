@@ -1,0 +1,95 @@
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - quizpulse_mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - quizpulse_internal
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Strictly internal: Redis is never published to host or public interfaces
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - quizpulse_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - quizpulse_internal
+
+  server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    environment:
+      NODE_ENV: development
+      PORT: 5000
+      MONGO_URI: mongodb://mongo:27017/quizpulse
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-local-dev-change-me-at-least-32-characters-long}
+      JWT_EXPIRES_IN: 7d
+      CLIENT_URL: http://localhost:5173
+      ROOM_TTL_SECONDS: 3600
+      COMPLETED_ROOM_TTL_SECONDS: 900
+      PLAYER_SESSION_TTL_SECONDS: 86400
+      RESULT_PERSIST_TIMEOUT_MS: 5000
+      RESULT_PERSIST_RETRY_INTERVAL_MS: 30000
+      RESULT_PERSIST_MAX_BACKOFF_MS: 300000
+      SHUTDOWN_TIMEOUT_MS: 10000
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:5000/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - quizpulse_internal
+
+  client:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: http://localhost:5000/api
+        VITE_SOCKET_URL: http://localhost:5000
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      server:
+        condition: service_healthy
+    networks:
+      - quizpulse_internal
+
+volumes:
+  quizpulse_mongo_data:
+  quizpulse_redis_data:
+
+networks:
+  quizpulse_internal:
+    driver: bridge

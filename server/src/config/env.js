@@ -67,20 +67,61 @@ function getPositiveIntEnv(name, fallback) {
 }
 
 const nodeEnv = (process.env.NODE_ENV || "development").trim();
+const isProduction = nodeEnv === "production";
 const rawJwtExpiresIn = (process.env.JWT_EXPIRES_IN || "7d").trim();
 // Normalize numeric strings to numbers so jsonwebtoken and cookie maxAge both treat them as seconds
 const jwtExpiresIn = /^\d+$/.test(rawJwtExpiresIn) ? Number(rawJwtExpiresIn) : rawJwtExpiresIn;
+const jwtSecret = getRequiredEnv("JWT_SECRET");
+
+export const MIN_PROD_JWT_SECRET_LENGTH = 32;
+
+if (isProduction && jwtSecret.length < MIN_PROD_JWT_SECRET_LENGTH) {
+  throw new Error(
+    `JWT_SECRET must be at least ${MIN_PROD_JWT_SECRET_LENGTH} characters in production`
+  );
+}
 
 export const env = Object.freeze({
   nodeEnv,
-  isProduction: nodeEnv === "production",
+  isProduction,
   port: getPositiveIntEnv("PORT", 5000),
   mongoUri: getRequiredEnv("MONGO_URI"),
-  jwtSecret: getRequiredEnv("JWT_SECRET"),
+  jwtSecret,
   jwtExpiresIn,
   jwtMaxAgeMs: parseDurationToMs(rawJwtExpiresIn),
   redisUrl: (process.env.REDIS_URL || "").trim(),
   clientUrl: getRequiredEnv("CLIENT_URL").replace(/\/+$/, ""),
   roomTtlSeconds: getPositiveIntEnv("ROOM_TTL_SECONDS", 3600),
+  completedRoomTtlSeconds: getPositiveIntEnv("COMPLETED_ROOM_TTL_SECONDS", 900),
   playerSessionTtlSeconds: getPositiveIntEnv("PLAYER_SESSION_TTL_SECONDS", 86400),
+  resultPersistTimeoutMs: getPositiveIntEnv("RESULT_PERSIST_TIMEOUT_MS", 5000),
+  resultPersistRetryIntervalMs: getPositiveIntEnv("RESULT_PERSIST_RETRY_INTERVAL_MS", 30000),
+  resultPersistMaxBackoffMs: getPositiveIntEnv("RESULT_PERSIST_MAX_BACKOFF_MS", 300000),
+  shutdownTimeoutMs: getPositiveIntEnv("SHUTDOWN_TIMEOUT_MS", 10000),
+  socketRateLimits: Object.freeze({
+    roomCreate: Object.freeze({
+      max: getPositiveIntEnv("SOCKET_ROOM_CREATE_LIMIT", 20),
+      windowMs: getPositiveIntEnv("SOCKET_ROOM_CREATE_WINDOW_MS", 15 * 60 * 1000),
+    }),
+    roomJoinPerSocket: Object.freeze({
+      max: getPositiveIntEnv("SOCKET_ROOM_JOIN_SOCKET_LIMIT", 5),
+      windowMs: getPositiveIntEnv("SOCKET_ROOM_JOIN_SOCKET_WINDOW_MS", 10 * 1000),
+    }),
+    roomJoinPerIp: Object.freeze({
+      max: getPositiveIntEnv("SOCKET_ROOM_JOIN_IP_LIMIT", 150),
+      windowMs: getPositiveIntEnv("SOCKET_ROOM_JOIN_IP_WINDOW_MS", 60 * 1000),
+    }),
+    reconnectPerSocket: Object.freeze({
+      max: getPositiveIntEnv("SOCKET_RECONNECT_LIMIT", 20),
+      windowMs: getPositiveIntEnv("SOCKET_RECONNECT_WINDOW_MS", 60 * 1000),
+    }),
+    roomRejoinPerSocket: Object.freeze({
+      max: getPositiveIntEnv("SOCKET_ROOM_REJOIN_LIMIT", 20),
+      windowMs: getPositiveIntEnv("SOCKET_ROOM_REJOIN_WINDOW_MS", 60 * 1000),
+    }),
+    gameSubmitAnswer: Object.freeze({
+      max: getPositiveIntEnv("SOCKET_GAME_ANSWER_LIMIT", 10),
+      windowMs: getPositiveIntEnv("SOCKET_GAME_ANSWER_WINDOW_MS", 10 * 1000),
+    }),
+  }),
 });

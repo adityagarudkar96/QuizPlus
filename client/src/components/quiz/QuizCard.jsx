@@ -15,7 +15,7 @@ function formatUpdatedDate(isoString) {
   });
 }
 
-export function QuizCard({ quiz, onDeleteRequest }) {
+export function QuizCard({ quiz, hosting = false, onHostRoom, onDeleteRequest }) {
   const isDraft = quiz.questionCount === 0;
   const questionLabel = quiz.questionCount === 1 ? "1 question" : `${quiz.questionCount} questions`;
 
@@ -45,20 +45,32 @@ export function QuizCard({ quiz, onDeleteRequest }) {
         </div>
       </div>
 
-      <div className="mt-5 flex items-center gap-2 border-t border-slate-800 pt-4">
-        <Link
-          to={`/quizzes/${quiz.id}/edit`}
-          className="inline-flex flex-1 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-700"
-        >
-          Edit
-        </Link>
+      <div className="mt-5 flex flex-col gap-2 border-t border-slate-800 pt-4">
         <button
           type="button"
-          onClick={() => onDeleteRequest(quiz)}
-          className="cursor-pointer rounded-lg border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-sm font-medium text-rose-200 transition hover:border-rose-500/50 hover:bg-rose-500/20"
+          disabled={isDraft || hosting}
+          title={isDraft ? "Add at least one question before hosting a room" : undefined}
+          onClick={() => onHostRoom?.(quiz)}
+          className="w-full cursor-pointer rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:ring-offset-2 focus:ring-offset-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          Delete
+          {isDraft ? "Add questions to host" : hosting ? "Creating room..." : "Host room"}
         </button>
+
+        <div className="flex items-center gap-2">
+          <Link
+            to={`/quizzes/${quiz.id}/edit`}
+            className="inline-flex flex-1 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-700"
+          >
+            Edit
+          </Link>
+          <button
+            type="button"
+            onClick={() => onDeleteRequest(quiz)}
+            className="cursor-pointer rounded-lg border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-sm font-medium text-rose-200 transition hover:border-rose-500/50 hover:bg-rose-500/20"
+          >
+            Delete
+          </button>
+        </div>
       </div>
     </article>
   );

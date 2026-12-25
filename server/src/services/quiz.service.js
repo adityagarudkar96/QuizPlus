@@ -1,12 +1,13 @@
 import { Quiz } from "../models/Quiz.js";
 import { AppError } from "../utils/AppError.js";
+import { isQuizInActiveGame as checkQuizInActiveGame } from "./room.service.js";
 
 /**
  * Service boundary for checking whether a quiz is currently used in an active game.
- * Returns false in Phase 2; Phase 3 will connect this to live Redis room/game state.
+ * Delegates to live Redis room/game state in room.service.js.
  */
-export async function isQuizInActiveGame(_quizId) {
-  return false;
+export async function isQuizInActiveGame(quizId) {
+  return checkQuizInActiveGame(quizId);
 }
 
 export function formatQuizSummary(quiz) {

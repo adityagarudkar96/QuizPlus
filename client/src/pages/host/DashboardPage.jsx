@@ -6,6 +6,7 @@ import { useAuth } from "../../context/useAuth";
 import { HostLayout } from "../../layouts/HostLayout";
 import { getApiErrorMessage } from "../../services/api";
 import { deleteQuiz, listQuizzes } from "../../services/quiz.service";
+import { createRoomRequest, getSocketErrorMessage } from "../../services/room.service";
 
 export function DashboardPage() {
   const { user } = useAuth();
@@ -15,6 +16,8 @@ export function DashboardPage() {
   const [quizzes, setQuizzes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [hostError, setHostError] = useState("");
+  const [hostingQuizId, setHostingQuizId] = useState("");
   const [notice, setNotice] = useState(location.state?.notice || "");
 
   const [quizToDelete, setQuizToDelete] = useState(null);
@@ -81,6 +84,22 @@ export function DashboardPage() {
     setQuizToDelete(null);
   }
 
+  async function handleHostRoom(quiz) {
+    if (!quiz || quiz.questionCount === 0 || hostingQuizId) {
+      return;
+    }
+    setHostError("");
+    setHostingQuizId(quiz.id);
+    try {
+      const room = await createRoomRequest(quiz.id);
+      navigate(`/host/rooms/${room.roomCode}`);
+    } catch (err) {
+      setHostError(getSocketErrorMessage(err, "Unable to create a room for this quiz."));
+    } finally {
+      setHostingQuizId("");
+    }
+  }
+
   async function handleConfirmDelete() {
     if (!quizToDelete) {
       return;
@@ -142,6 +161,22 @@ export function DashboardPage() {
         </div>
       )}
 
+      {hostError && (
+        <div
+          role="alert"
+          className="mt-6 flex items-center justify-between gap-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200"
+        >
+          <span>{hostError}</span>
+          <button
+            type="button"
+            onClick={() => setHostError("")}
+            className="cursor-pointer text-xs font-medium text-rose-300 hover:text-rose-100"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <section className="mt-8">
         <div className="flex items-center justify-between gap-4">
           <h2 className="text-lg font-semibold text-white">Your Quizzes</h2>
@@ -194,21 +229,43 @@ export function DashboardPage() {
         {!loading && !error && quizzes.length > 0 && (
           <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {quizzes.map((quiz) => (
-              <QuizCard key={quiz.id} quiz={quiz} onDeleteRequest={openDeleteModal} />
+              <QuizCard
+                key={quiz.id}
+                quiz={quiz}
+                hosting={hostingQuizId === quiz.id}
+                onHostRoom={handleHostRoom}
+                onDeleteRequest={openDeleteModal}
+              />
             ))}
           </div>
         )}
       </section>
 
-      <section className="mt-8 rounded-2xl border border-dashed border-slate-800 bg-slate-900/50 p-6">
-        <span className="inline-flex rounded-full border border-slate-700 bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300">
-          Phases 3–5
-        </span>
-        <h2 className="mt-3 text-lg font-semibold text-white">Live Rooms &amp; Results</h2>
-        <p className="mt-1.5 text-sm text-slate-400">
-          Launch 6-character room codes, run real-time sessions, and review completed game history
-          once room management and live gameplay are implemented.
-        </p>
+      <section className="mt-8 flex flex-col gap-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <span className="inline-flex rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-300">
+            History Ready
+          </span>
+          <h2 className="mt-3 text-lg font-semibold text-white">Game Results &amp; Player Join</h2>
+          <p className="mt-1.5 text-sm text-slate-400">
+            Completed game results are saved automatically to your history. Share the player join
+            page or inspect past leaderboards anytime.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Link
+            to="/results"
+            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-4 py-2.5 text-sm font-medium text-indigo-200 transition hover:bg-indigo-500/20"
+          >
+            View results history
+          </Link>
+          <Link
+            to="/join"
+            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-700"
+          >
+            Open player join page
+          </Link>
+        </div>
       </section>
 
       <DeleteQuizModal

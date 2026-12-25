@@ -39,12 +39,20 @@ export function LoginPage() {
       title="Welcome back"
       subtitle="Sign in to your host account to manage quizzes."
       footer={
-        <>
-          Don&apos;t have a host account?{" "}
-          <Link to="/register" className="font-medium text-indigo-400 hover:text-indigo-300">
-            Create one
-          </Link>
-        </>
+        <div className="space-y-2">
+          <p>
+            Don&apos;t have a host account?{" "}
+            <Link to="/register" className="font-medium text-indigo-400 hover:text-indigo-300">
+              Create one
+            </Link>
+          </p>
+          <p>
+            Joining as a player?{" "}
+            <Link to="/join" className="font-medium text-indigo-400 hover:text-indigo-300">
+              Enter a room code
+            </Link>
+          </p>
+        </div>
       }
     >
       <form onSubmit={handleSubmit} className="space-y-5" noValidate>

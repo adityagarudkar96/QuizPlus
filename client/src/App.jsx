@@ -5,7 +5,12 @@ import { AuthProvider } from "./context/AuthContext";
 import { LoginPage } from "./pages/auth/LoginPage";
 import { RegisterPage } from "./pages/auth/RegisterPage";
 import { DashboardPage } from "./pages/host/DashboardPage";
+import { HostLobbyPage } from "./pages/host/HostLobbyPage";
 import { QuizEditorPage } from "./pages/host/QuizEditorPage";
+import { JoinRoomPage } from "./pages/player/JoinRoomPage";
+import { PlayerLobbyPage } from "./pages/player/PlayerLobbyPage";
+import { ResultDetailPage } from "./pages/results/ResultDetailPage";
+import { ResultsHistoryPage } from "./pages/results/ResultsHistoryPage";
 
 function App() {
   return (
@@ -52,6 +57,33 @@ function App() {
               </ProtectedRoute>
             }
           />
+          <Route
+            path="/host/rooms/:roomCode"
+            element={
+              <ProtectedRoute>
+                <HostLobbyPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/results"
+            element={
+              <ProtectedRoute>
+                <ResultsHistoryPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/results/:resultId"
+            element={
+              <ProtectedRoute>
+                <ResultDetailPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="/join" element={<JoinRoomPage />} />
+          <Route path="/join/:roomCode" element={<JoinRoomPage />} />
+          <Route path="/play/:roomCode" element={<PlayerLobbyPage />} />
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>

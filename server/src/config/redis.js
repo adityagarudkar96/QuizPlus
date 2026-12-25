@@ -5,8 +5,13 @@ import { AppError } from "../utils/AppError.js";
 let redisClient = null;
 let redisReady = false;
 let lastErrorLogAt = 0;
+let onRedisReadyCallback = null;
 
 const ERROR_LOG_THROTTLE_MS = 15000;
+
+export function setOnRedisReady(callback) {
+  onRedisReadyCallback = typeof callback === "function" ? callback : null;
+}
 
 function logRedisError(message) {
   const now = Date.now();
@@ -44,6 +49,11 @@ export function connectRedis() {
   client.on("ready", () => {
     redisReady = true;
     console.log("[Redis] connected and ready");
+    if (onRedisReadyCallback) {
+      Promise.resolve(onRedisReadyCallback()).catch((err) => {
+        console.error("[Redis] ready hook failed:", err?.message || err);
+      });
+    }
   });
 
   client.on("reconnecting", () => {

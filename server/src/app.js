@@ -6,6 +6,7 @@ import { errorHandler, notFoundHandler } from "./middleware/error.middleware.js"
 import authRoutes from "./routes/auth.routes.js";
 import healthRoutes from "./routes/health.routes.js";
 import quizRoutes from "./routes/quiz.routes.js";
+import resultRoutes from "./routes/result.routes.js";
 
 const app = express();
 
@@ -26,6 +27,7 @@ app.use(cookieParser());
 app.use("/api/health", healthRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/quizzes", quizRoutes);
+app.use("/api/results", resultRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

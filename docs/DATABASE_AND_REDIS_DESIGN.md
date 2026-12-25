@@ -212,9 +212,13 @@ A separate game result document will be created for every completed game session
 {
   _id: ObjectId,
 
+  gameId: String, // Unique per-game session ID generated at game:start
+
   roomCode: String,
 
   quiz: ObjectId, // Reference to Quiz
+
+  quizTitle: String, // Snapshot so history remains readable if quiz is edited/deleted
 
   host: ObjectId, // Reference to User
 
@@ -252,14 +256,16 @@ A separate game result document will be created for every completed game session
 
 | Field | Description |
 |---|---|
-| `roomCode` | Room code used for the game |
+| `gameId` | Unique identifier generated when `game:start` succeeds (idempotency key, never `roomCode`) |
+| `roomCode` | Room code used for the game (may be reused by future sessions after expiry) |
 | `quiz` | Reference to the original quiz |
+| `quizTitle` | Snapshot of the quiz title at game start |
 | `host` | Host who conducted the game |
 | `startedAt` | Game start timestamp |
 | `completedAt` | Game completion timestamp |
 | `totalQuestions` | Number of questions in the game |
-| `totalPlayers` | Number of players who participated |
-| `players` | Final player results |
+| `totalPlayers` | Number of players who participated (including departed players where `left: true`) |
+| `players` | Final player results (never contains session tokens or private credentials) |
 | `playerId` | Stable identifier of the player in that game |
 | `nickname` | Player's nickname |
 | `score` | Final score |
@@ -270,12 +276,16 @@ A separate game result document will be created for every completed game session
 
 ### Rules
 
-- Save results only after the game completes.
-- Store final scores and rankings.
-- A completed game result must remain available after Redis cleanup.
+- Save results only after the game reaches `COMPLETED` (never persist abandoned/incomplete games).
+- Generate a unique `gameId` at `game:start`, store it in Redis, and enforce idempotent persistence via a unique MongoDB index on `gameId` and an upsert operation so retries cannot create duplicates.
+- Store final scores and competition rankings.
+- Persist to MongoDB before cleaning up or shortening TTL on temporary Redis room data.
+- If MongoDB persistence fails, preserve all completed Redis keys and track `gameId` in `quizpulse:games:unpersisted` for safe background retry with exponential backoff.
+- After confirmed persistence, retain Redis room/result keys for a 15-minute grace period (`COMPLETED_ROOM_TTL_SECONDS=900`) so active hosts and players can refresh seamlessly before natural expiry.
+- A completed game result must remain available to its owning host after Redis cleanup.
 - The result must be associated with the host and quiz.
 - Use stable player IDs rather than Socket.IO socket IDs.
-- Do not store player passwords or permanent player accounts.
+- Do not store player passwords, session tokens, or permanent player accounts.
 
 ### Ranking rule
 
@@ -338,6 +348,7 @@ Create indexes to improve common queries.
 |---|---|---|
 | Users | email | Unique |
 | Quizzes | createdBy | Normal |
+| GameResults | gameId | Unique |
 | GameResults | host + completedAt | Compound |
 | GameResults | quiz + completedAt | Compound |
 | GameResults | roomCode | Normal |
@@ -394,13 +405,29 @@ For example, room `AB12CD` uses the following keys.
 
 | Redis Key | Purpose |
 |---|---|
-| `quizpulse:room:AB12CD` | Main room information |
-| `quizpulse:room:AB12CD:players` | Players in the room |
-| `quizpulse:room:AB12CD:answers` | Answers for the current question |
-| `quizpulse:room:AB12CD:scores` | Player scores |
-| `quizpulse:room:AB12CD:sessions` | Player session information |
-| `quizpulse:player:{playerId}:session` | Player-to-room session lookup |
-| `quizpulse:roomcode:{roomCode}` | Room lookup or mapping |
+| `quizpulse:room:AB12CD` | Main room information (Hash: `roomCode`, `hostId`, `quizId`, `quizTitle`, `totalQuestions`, `status`, `currentQuestion`, `createdAt`, `updatedAt`) |
+| `quizpulse:room:AB12CD:players` | Players in the room (Hash: `playerId` → JSON `{ playerId, nickname, nicknameKey, connected, activeSocketId, joinedAt }`) |
+| `quizpulse:room:AB12CD:nicknames` | Normalized lowercase nicknames currently reserved in the room (Set) |
+| `quizpulse:room:AB12CD:questions` | Immutable JSON array snapshot of quiz questions created at `game:start` (Phase 4) |
+| `quizpulse:room:AB12CD:answers` | Current-question answers (Hash: `playerId` → option index string `"0"`–`"3"`; retained through `QUESTION_REVEAL`, cleared only when advancing to the next question) |
+| `quizpulse:room:AB12CD:scores` | Total player scores (Sorted Set: `playerId` → score; updated atomically at question closure only) |
+| `quizpulse:room:AB12CD:stats` | Cumulative per-player stats (Hash: `playerId` → JSON `{ correct, wrong, unanswered }`; includes departed players so `correct + wrong + unanswered === totalQuestions`) |
+| `quizpulse:room:AB12CD:sessions` | Player session SHA-256 token hashes (Hash: `playerId` → hex digest; raw tokens are never stored in Redis) |
+| `quizpulse:player:{playerId}:session` | Player-to-room session lookup JSON (`{ roomCode, playerId }`, TTL `PLAYER_SESSION_TTL_SECONDS`) |
+| `quizpulse:roomcode:{roomCode}` | Atomic `SET NX EX` room-code reservation token (TTL always refreshed alongside the room TTL) |
+| `quizpulse:quiz:{quizId}:rooms` | Set of active room codes created from a quiz (allows multiple rooms per quiz; removed on `CLOSED` or `COMPLETED` and lazily pruned in `isQuizInActiveGame`) |
+| `quizpulse:rooms:active` | Global Set of room codes currently in `QUESTION_ACTIVE` for backend startup / Redis-ready timer recovery (Phase 4) |
+| `quizpulse:games:unpersisted` | Global Sorted Set of `gameId` values awaiting confirmed MongoDB `GameResult` persistence; score is `nextRetryAt` Unix epoch ms for exponential backoff (Phase 5) |
+| `quizpulse:game:{gameId}:result` | Immutable completed-game result snapshot Hash (`gameId`, `roomCode`, `hostId`, `quizId`, `quizTitle`, `startedAt`, `completedAt`, `totalQuestions`, `totalPlayers`, `playersJson`, `playerIdsJson`, `persisted`, `resultId`, `attempts`, `lastError`) so retries remain safe even if a room code is later reused (Phase 5) |
+
+**Phase 4 / Phase 5 Timestamp & Retention Notes:**
+- Gameplay timestamps (`startedAt`, `questionStartedAt`, `questionEndsAt`, `questionClosedAt`, `completedAt`) are stored as Unix epoch milliseconds for unambiguous numeric deadline comparisons inside Lua scripts and drift-free client countdowns.
+- Room statuses: `WAITING` → `QUESTION_ACTIVE` → `QUESTION_REVEAL` → (`QUESTION_ACTIVE` …) → `COMPLETED` (and `CLOSED` from `WAITING` only).
+- `gameId` (Phase 5): generated at `game:start`, stored in the room Hash, frozen with `quizTitle` snapshot, and used as the unique idempotency key for MongoDB `GameResult` upserts.
+- On `COMPLETED`, the room code is removed from `quizpulse:rooms:active` and `quizpulse:quiz:{quizId}:rooms` (unblocking quiz deletion), the immutable snapshot is saved to `quizpulse:game:{gameId}:result`, and `gameId` is added to `quizpulse:games:unpersisted`.
+- **Emit immediately & persistence before cleanup (Phase 5):** Emit `game:completed` (`persisted: false`, `resultId: null`) immediately without waiting for MongoDB, then attempt the idempotent MongoDB `GameResult` upsert with a bounded timeout.
+  - On success: remove `gameId` from `quizpulse:games:unpersisted`, mark snapshot `persisted: "1"` with `resultId`, apply a 15-minute post-persistence grace TTL (`COMPLETED_ROOM_TTL_SECONDS=900`) to **every** completed-game key (snapshot, room, players, nicknames, questions, answers, scores, stats, sessions, `roomcode`, and each player session lookup key when owned by that `gameId`/`roomCode`), and emit `game:result-persisted`.
+  - On failure: leave `gameId` in `quizpulse:games:unpersisted` with exponential backoff, preserve full Redis TTL/data so clients can still restore results via `room:rejoin` / `game:reconnect` while background recovery retries safely.
 
 Use Redis hashes, sets, and sorted sets where appropriate.
 
@@ -597,20 +624,23 @@ Redis data must not remain indefinitely.
 
 | Room status | Data handling |
 |---|---|
-| WAITING | Keep room data while room is active |
-| QUESTION_ACTIVE | Preserve all required game state |
-| COMPLETED | Save results to MongoDB, then clean temporary state |
-| ABANDONED | Clean up after configured inactivity period |
+| WAITING | Keep room data while room is active (expires via `ROOM_TTL_SECONDS` if abandoned) |
+| QUESTION_ACTIVE | Preserve all required game state (expires via TTL if abandoned; never persisted) |
+| QUESTION_REVEAL | Preserve all required game state (expires via TTL if abandoned; never persisted) |
+| COMPLETED (unpersisted) | Keep full Redis data and track `gameId` in `quizpulse:games:unpersisted` with exponential backoff; retry MongoDB upsert safely |
+| COMPLETED (persisted) | Remove `gameId` from `quizpulse:games:unpersisted`; retain all completed-game Redis keys (including `roomcode` and player session lookups) for `COMPLETED_ROOM_TTL_SECONDS` (15 minutes) grace period before natural expiry |
+| ABANDONED | Clean up via Redis TTL expiry and lazily prune stale references from `quizpulse:rooms:active` and `quizpulse:quiz:{quizId}:rooms`; never create a `GameResult` |
 
 ### Expiration rules
 
-- Use configurable TTL values.
-- Do not apply short expiration to an active game.
+- Use configurable TTL values (`ROOM_TTL_SECONDS`, `PLAYER_SESSION_TTL_SECONDS`, `COMPLETED_ROOM_TTL_SECONDS`).
+- Do not apply short expiration to an active game or an unpersisted completed game.
+- A temporary host disconnect does not classify a room as abandoned.
 - Refresh room expiration while the room remains active.
 - Handle disconnected players without immediately deleting their sessions.
-- After game completion, persist results successfully before removing Redis data.
-- Make cleanup operations safe to retry.
-- Clean up related keys together to avoid orphaned data.
+- After game completion, persist results successfully before removing or shortening TTL on Redis data.
+- Make persistence and cleanup operations safe to retry (idempotent upsert by unique `gameId`).
+- Ensure expired room codes become available again once TTL elapses.
 
 The exact waiting-room and abandoned-room TTL values should be configurable through environment variables or application configuration.
 

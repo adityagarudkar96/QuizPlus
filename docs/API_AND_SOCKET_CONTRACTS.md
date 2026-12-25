@@ -383,17 +383,38 @@ Requirements:
 
 These endpoints provide access to completed game history.
 
-All endpoints require host authentication.
+### Phase 5 Confirmed Result Access & Authorization Rules
+
+- **Strictly host-only REST endpoints:** Both `GET /api/results` and `GET /api/results/:resultId` require host authentication via the `quizpulse_token` HTTP-only JWT cookie.
+- **No player accounts, signed result tokens, or public result URLs:** Players never access `/api/results` and are not issued separate result tokens.
+- **Ownership & missing resource responses:**
+  - Malformed MongoDB ObjectIds return `400 Bad Request` with error code `INVALID_RESULT_ID`.
+  - Queries filter strictly by `{ _id: resultId, host: hostId }` (and `{ host: hostId }` for listings).
+  - Both nonexistent results and results owned by another host return `404 Not Found` with error code `RESULT_NOT_FOUND` (never `403 FORBIDDEN`, so result existence is never leaked).
+- **Privacy:** Never expose private player session tokens, token hashes, or sensitive player data in `/api/results` responses.
+- **Player result access:** Players view and refresh completed results exclusively through their existing Redis-backed `game:reconnect` session (server validates the session token and derives player identity server-side — never trusting client-supplied `playerId`).
+  - Access remains available during the **15-minute Redis grace period** (`COMPLETED_ROOM_TTL_SECONDS=900`) after confirmed MongoDB persistence.
+  - While MongoDB persistence is pending/retrying, Redis data is retained so players can continue restoring results.
+  - After the session/grace TTL expires, `game:reconnect` rejects with `INVALID_SESSION` / `ROOM_NOT_FOUND` and the UI displays a clear session-expired state.
 
 ## 4.1 Get Host Game History
 
 **Endpoint:**
 
 ```http
-GET /api/results
+GET /api/results?page=1&limit=20
 ```
 
-Returns completed games conducted by the authenticated host.
+Authentication: Required (host JWT cookie).
+
+Query parameters:
+- `page`: optional positive integer (default `1`).
+- `limit`: optional positive integer (default `20`, max `100`).
+
+Returns paginated lightweight completed game summaries conducted by the authenticated host, sorted by `completedAt` descending (omits `players[]`):
+
+- `results[]`: `id`, `gameId`, `roomCode`, `quizId`, `quizTitle`, `startedAt`, `completedAt`, `totalQuestions`, `totalPlayers`
+- `pagination`: `page`, `limit`, `total`, `totalPages`, `hasNextPage`, `hasPrevPage`
 
 ## 4.2 Get Result by ID
 
@@ -403,17 +424,18 @@ Returns completed games conducted by the authenticated host.
 GET /api/results/:resultId
 ```
 
+Authentication: Required (host JWT cookie).
+
 Returns:
 
-- Quiz information.
-- Room code.
-- Completion timestamp.
-- Total questions.
-- Total players.
-- Final player scores.
-- Final rankings.
+- `id` and unique `gameId`
+- Quiz reference (`quizId`) and `quizTitle` snapshot
+- `roomCode`
+- `startedAt` and `completedAt`
+- `totalQuestions` and `totalPlayers`
+- Final `players[]` with `playerId`, `nickname`, `score`, `correctAnswers`, `wrongAnswers`, `unanswered`, and competition `rank` (no session tokens or credentials)
 
-The backend must verify that the requesting host owns the game result.
+The backend filters strictly by `{ _id: resultId, host: hostId }` and returns `404 RESULT_NOT_FOUND` for missing or other hosts' results.
 
 ---
 
@@ -467,6 +489,8 @@ Events sent from frontend to backend:
 
 ```text
 room:create
+room:rejoin
+room:close
 room:join
 room:leave
 game:start
@@ -482,6 +506,7 @@ Events sent from backend to frontend:
 ```text
 room:created
 room:joined
+room:closed
 room:player-joined
 room:player-left
 room:updated
@@ -494,6 +519,7 @@ game:answer-result
 game:leaderboard
 game:answer-reveal
 game:completed
+game:result-persisted
 
 player:reconnected
 
@@ -507,6 +533,24 @@ Broadcast events should be used for updates that multiple clients need to receiv
 ---
 
 # 7. Room Events
+
+### Phase 3 Confirmed Room & Lobby Rules
+
+- **Host Socket.IO authentication:** Handshake middleware parses and verifies the `quizpulse_token` HTTP-only cookie into `socket.data.host`. Anonymous player sockets may connect without a cookie; host-only events independently verify `socket.data.host` and room ownership.
+- **Room code format:** 6 uppercase characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` generated via `crypto.randomInt`. Incoming codes are trimmed and uppercased. Reserved atomically using Redis `SET NX EX` with unique reservation tokens and atomic compare-and-delete rollback on failure (up to 10 collision retries). Reservation TTL is refreshed whenever the room TTL is refreshed.
+- **Multiple rooms per quiz:** Allowed. Active room codes are tracked in `quizpulse:quiz:<quizId>:rooms`. `WAITING` and all in-progress states block quiz deletion with `409 QUIZ_IN_ACTIVE_GAME`; `CLOSED`, `COMPLETED`, and expired rooms do not. If Redis is unavailable, `DELETE /api/quizzes/:quizId` fails safely with `503 REDIS_UNAVAILABLE`.
+- **Nickname policy:** Trimmed and consecutive internal whitespace collapsed; length 2–20 characters (`[...nickname].length`); allows Unicode letters, combining marks, and numbers (`\p{L}\p{M}\p{N}`), spaces, `-`, `_`, `.`, and `'`; rejects control characters (`\p{Cc}`), `<`, and `>`. Case-insensitive uniqueness per room enforced atomically in Redis (`NICKNAME_TAKEN`).
+- **Host lobby restoration (`room:rejoin`):** Host-only event (separate from player `game:reconnect`). Verifies room ownership, joins `room:<roomCode>`, refreshes TTLs, and returns the current lobby state.
+- **Closing a waiting room (`room:close`):** Host-only event valid only when `status === "WAITING"`. Atomically verifies ownership and `WAITING` status, flips status to `CLOSED` (immediately rejecting new joins), emits `room:closed` to connected room sockets, cleans up all Redis room/player/session/nickname/lookup keys, removes the code from `quizpulse:quiz:<quizId>:rooms`, and detaches sockets.
+- **Duplicate sockets on reconnect:** `activeSocketId` is stored in Redis. Successful `game:reconnect` atomically swaps `activeSocketId` and disconnects the previous socket. `disconnect` marks a player offline only when the disconnecting socket ID still matches `activeSocketId`.
+- **Voluntary leave vs. disconnect:** `room:leave` permanently removes the player, frees their slot and nickname, and invalidates their session token immediately. Unexpected `disconnect` retains the player, slot, nickname, and session token with `connected: false`.
+- **Socket.IO rate limits (in-memory sliding window, configurable via env):**
+  - `room:create`: 20 / 15 min / host ID
+  - `room:join`: 5 / 10 sec / socket **and** 150 / min / server-derived IP (new-player joins only)
+  - `game:reconnect`: 20 / min / socket
+  - `room:rejoin`: 20 / min / socket
+  - Returns `RATE_LIMITED` in acknowledgements.
+- **Phase 3 host start button boundary:** Visible in the host lobby, disabled when `playerCount === 0`, shows a Phase 4 availability notice when players are present (`game:start` is deferred to Phase 4).
 
 ## 7.1 Create Room
 
@@ -675,6 +719,17 @@ Do not immediately delete scores when a player disconnects.
 ---
 
 # 8. Game Events
+
+### Phase 4 Confirmed Gameplay Rules
+
+- **Timestamps:** All gameplay timestamps (`startedAt`, `endsAt`, `serverNow`, `completedAt`) use numeric Unix epoch milliseconds.
+- **Room statuses:** `WAITING` → `QUESTION_ACTIVE` → `QUESTION_REVEAL` → (`QUESTION_ACTIVE` …) → `COMPLETED`.
+- **Player counts:** `totalPlayers` counts all participants (including departed players where `left: true`) for leaderboards, `answerStats`, and final results. `eligiblePlayers` counts only non-left participants (`left !== true`) for `game:answer-submitted` progress and early question closure.
+- **Atomic closure & departed players:** `CLOSE_QUESTION_SCRIPT` independently recalculates `eligiblePlayers` and `answeredEligible` inside Lua. Questions close when the server deadline expires, when all eligible players answer, or immediately if `eligiblePlayers === 0`. Departed players' pre-leave answers are preserved; missed questions increment `unanswered` so `correct + wrong + unanswered === totalQuestions`.
+- **Private feedback:** `game:answer-result` is emitted strictly to each player's own `activeSocketId`. `game:question` never includes `correctOptionIndex`. Other players' selected options are never exposed.
+- **Progression (`game:next-question`):** Requires `{ roomCode, expectedQuestionIndex }`. Verified atomically against `status === "QUESTION_REVEAL"` and `currentQuestion`. Backend decides whether to advance (clearing only `answers`) or transition to `COMPLETED` (removing from `quizpulse:rooms:active` and `quizpulse:quiz:<quizId>:rooms`, preserving all Redis game data until TTL expiry).
+- **Phase 4 / Phase 5 boundary:** Completed games are served from Redis until TTL expiry; MongoDB `GameResult` persistence and `/api/results` are deferred to Phase 5.
+- **Rate limit:** `game:submit-answer` is limited to 10 requests / 10 sec / socket (configurable via env).
 
 ## 8.1 Start Game
 
@@ -982,33 +1037,64 @@ game:completed
 
 ```json
 {
+  "gameId": "unique-game-session-id",
   "roomCode": "AB12CD",
+  "quizTitle": "JavaScript Basics",
   "totalQuestions": 10,
   "totalPlayers": 5,
+  "startedAt": 1766664000000,
+  "completedAt": 1766664300000,
+  "persisted": true,
+  "resultId": "result_123",
   "leaderboard": [
     {
       "playerId": "player_123",
       "nickname": "Aditya",
       "score": 800,
+      "correctAnswers": 8,
+      "wrongAnswers": 1,
+      "unanswered": 1,
       "rank": 1
     }
   ]
 }
 ```
 
-### Server responsibilities
+### Phase 5 Confirmed Completion, Persistence & Cleanup Flow
 
-1. Stop accepting answers.
-2. Mark the game as completed.
-3. Calculate final scores and rankings.
-4. Persist the completed game result in MongoDB.
-5. Ensure persistence succeeds before removing Redis game data.
-6. Notify all participants.
-7. Clean up temporary room data according to the cleanup policy.
+1. Stop accepting answers and transition room status atomically to `COMPLETED` in Redis (removing from `quizpulse:rooms:active` and `quizpulse:quiz:{quizId}:rooms`).
+2. Construct the final immutable result snapshot (including `gameId` generated at `game:start` and `quizTitle` snapshot), store it at `quizpulse:game:{gameId}:result`, and register `gameId` in the `quizpulse:games:unpersisted` sorted set.
+3. **Immediately emit `game:completed`** (with `gameId`, `persisted: false`, `resultId: null`, and final `leaderboard`) and acknowledge `game:next-question` **without waiting for MongoDB**.
+4. Immediately kick off an idempotent MongoDB upsert keyed on the unique `gameId` index with a bounded timeout (`RESULT_PERSIST_TIMEOUT_MS`).
+5. **If persistence succeeds:**
+   - Remove `gameId` from `quizpulse:games:unpersisted` and mark `quizpulse:game:{gameId}:result` persisted with `resultId`.
+   - Set a **15-minute Redis grace TTL** (`COMPLETED_ROOM_TTL_SECONDS=900`) on **every** completed-game Redis key (snapshot, room, players, nicknames, questions, answers, scores, stats, sessions, `roomcode` reservation, and each player session lookup key when still referencing that game/room).
+   - Emit `game:result-persisted` (`{ gameId, roomCode, resultId, persisted: true }`) to the room.
+6. **If persistence fails (e.g., MongoDB unavailable or timeout):**
+   - Do **not** delete completed Redis data or shorten its TTL.
+   - Keep `gameId` in `quizpulse:games:unpersisted` with exponential backoff so clients can still view/restore results via `room:rejoin` and `game:reconnect`.
+   - Background persistence recovery periodically sweeps due `gameId` entries using the same idempotent upsert; once saved, it applies the 15-minute grace TTL and emits `game:result-persisted`.
 
-The final results event should only be emitted after successful result persistence.
+## 10.2 Result Persisted Notification
 
-If persistence fails, retain sufficient Redis data and retry safely.
+**Server event:**
+
+```text
+game:result-persisted
+```
+
+**Payload:**
+
+```json
+{
+  "gameId": "unique-game-session-id",
+  "roomCode": "AB12CD",
+  "resultId": "result_123",
+  "persisted": true
+}
+```
+
+Emitted to the room once MongoDB persistence succeeds after `game:completed` has already been emitted as pending.
 
 ---
 
@@ -1022,7 +1108,7 @@ If persistence fails, retain sufficient Redis data and retry safely.
 game:reconnect
 ```
 
-A returning player must provide their valid player session credential through the agreed authentication mechanism.
+A returning player must provide their valid player session credential through the agreed authentication mechanism. The server validates the session token against Redis and derives player identity server-side (never trusting client-supplied `playerId`).
 
 **Server responsibilities:**
 
@@ -1031,8 +1117,10 @@ A returning player must provide their valid player session credential through th
 3. Verify the session is not expired.
 4. Restore the player's Socket.IO room membership.
 5. Mark the player as connected.
-6. Retrieve current game state.
+6. Retrieve current game state (including completed final results during the 15-minute post-persistence grace period or while persistence is pending).
 7. Send the appropriate current state to that player.
+
+If the player's session or the completed room's grace period has expired, reject with `INVALID_SESSION` / `ROOM_NOT_FOUND` so the UI can show a clear expired-session state.
 
 ## 11.2 Player Reconnected
 
@@ -1090,6 +1178,10 @@ Suggested error codes:
 | `ROOM_FULL` | Room has 100 players |
 | `ROOM_NOT_JOINABLE` | Room no longer accepts players |
 | `INVALID_NICKNAME` | Nickname is invalid |
+| `NICKNAME_TAKEN` | Nickname is already taken in this room |
+| `QUIZ_EMPTY` | Quiz has no questions and cannot create a room |
+| `RATE_LIMITED` | Too many requests within the configured window |
+| `REDIS_UNAVAILABLE` | Redis real-time state service is unavailable |
 | `GAME_ALREADY_STARTED` | Game has already started |
 | `GAME_NOT_STARTED` | Game has not started |
 | `GAME_COMPLETED` | Game has ended |

@@ -31,7 +31,20 @@ export function HostLayout({ subtitle = "Host Dashboard", children }) {
             </div>
           </Link>
 
-          <div className="flex items-center gap-4">
+          <nav className="flex items-center gap-2 sm:gap-4" aria-label="Host navigation">
+            <Link
+              to="/dashboard"
+              className="rounded-lg px-2.5 py-1.5 text-sm font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white"
+            >
+              Quizzes
+            </Link>
+            <Link
+              to="/results"
+              className="rounded-lg px-2.5 py-1.5 text-sm font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white"
+            >
+              Results
+            </Link>
+            <div className="hidden h-5 w-px bg-slate-800 sm:block" aria-hidden="true" />
             <div className="hidden text-right sm:block">
               <p className="text-sm font-medium text-white">{user?.name}</p>
               <p className="text-xs text-slate-400">{user?.email}</p>
@@ -44,7 +57,7 @@ export function HostLayout({ subtitle = "Host Dashboard", children }) {
             >
               {loggingOut ? "Signing out..." : "Log out"}
             </button>
-          </div>
+          </nav>
         </div>
       </header>
 
